@@ -145,3 +145,70 @@ test('unterminated bracket hosts are not treated as IP literals', (t) => {
   }
   t.end()
 })
+
+test('hosts with unbalanced or misplaced IP-literal brackets are rejected', (t) => {
+  const malformed = [
+    'http://[fe80',
+    'http://[',
+    'http://[not-an-ip',
+    'http://[' + String.fromCharCode(0x65E5, 0x672C),
+    'http://user@[@127.0.0.1:8123/admin',
+    'http://user@]127.0.0.1:8123/admin',
+    'http://user@prefix[@127.0.0.1:8123/admin',
+    'http://user@prefix]@127.0.0.1:8123/admin'
+  ]
+  const modes = [
+    ['default', undefined],
+    ['Unicode', { unicodeSupport: true }]
+  ]
+
+  for (const [mode, options] of modes) {
+    for (const uri of malformed) {
+      const parsed = fastURI.parse(uri, options)
+      const message = `${mode} mode rejects ${uri}`
+
+      t.equal(parsed.error, HOST_ERROR, `parse ${message}`)
+      t.equal(fastURI.normalize(uri, options), uri, `normalize preserves ${uri} in ${mode} mode`)
+      t.equal(fastURI.equal(uri, uri, options), false, `equal ${message}`)
+      t.throws(
+        () => fastURI.resolve('http://example.com/', uri, options),
+        /URI host is malformed\./,
+        `resolve ${message}`
+      )
+    }
+  }
+  t.end()
+})
+
+test('misplaced IP-literal brackets are rejected for schemes without domain hosts', (t) => {
+  // Schemes that do not use domain hosts skip the reg-name character check, so
+  // the bracket check is the only thing standing between a stray "[" or "]"
+  // and a host that differs from the one a WHATWG parser reads (the text after
+  // the last "@", e.g. 127.0.0.1 for the inputs below).
+  const malformed = [
+    'foo://user@[@127.0.0.1:8123/admin',
+    'foo://user@]127.0.0.1:8123/admin',
+    'foo://user@prefix[@127.0.0.1:8123/admin',
+    'foo://user@prefix]@127.0.0.1:8123/admin',
+    'foo://[fe80/private'
+  ]
+
+  for (const uri of malformed) {
+    const parsed = fastURI.parse(uri)
+
+    t.equal(parsed.error, HOST_ERROR, `parse rejects ${uri}`)
+    t.equal(fastURI.normalize(uri), uri, `normalize preserves ${uri}`)
+    t.equal(fastURI.equal(uri, uri), false, `equal rejects ${uri}`)
+    t.throws(
+      () => fastURI.resolve('foo://trusted.example/', uri),
+      /URI host is malformed\./,
+      `resolve rejects ${uri}`
+    )
+    t.throws(
+      () => fastURI.resolve(uri, 'child'),
+      /URI host is malformed\./,
+      `resolve rejects base ${uri}`
+    )
+  }
+  t.end()
+})
